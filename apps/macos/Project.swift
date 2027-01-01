@@ -32,9 +32,11 @@ let externalPackages: [Package] = [
     .remote(url: "https://github.com/stephencelis/SQLite.swift", requirement: .exact("0.15.4")),
     .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.7.1")),
     .remote(url: "https://github.com/TelemetryDeck/SwiftSDK", requirement: .upToNextMajor(from: "2.0.0")),
+    // Pin the 1.24.2 mirror while Microsoft's Swift package and download host are unavailable.
+    // This revision preserves the upstream bindings and both binary checksums.
     .remote(
-        url: "https://github.com/microsoft/onnxruntime-swift-package-manager",
-        requirement: .upToNextMajor(from: "1.24.2")
+        url: "https://github.com/jib63/onnxruntime-swift-package-manager",
+        requirement: .revision("d2efe858b103207cac56eb4d01d9657677a2c87e")
     ),
 ]
 
