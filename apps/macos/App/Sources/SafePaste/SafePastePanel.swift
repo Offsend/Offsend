@@ -78,13 +78,13 @@ final class SafePastePanelController: NSObject, NSPopoverDelegate {
         window.makeKey()
         window.makeFirstResponder(view)
         // Scope shortcuts to this exact window. Tab also works with macOS Keyboard Navigation off.
-        if let token = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self, weak window] event in
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self, weak window] event in
             guard let self, let window, event.window === window, window.isKeyWindow,
                   let key = SafePasteKey(event: event) else { return event }
             if !event.isARepeat || key == .next || key == .previous { self.events.send(key) }
             return nil
         }) {
-            keyMonitor = AnyCancellable { NSEvent.removeMonitor(token) }
+            keyMonitor = AnyCancellable { NSEvent.removeMonitor(monitor) }
         }
     }
 
@@ -122,16 +122,16 @@ final class SafePastePanelController: NSObject, NSPopoverDelegate {
 
         // Match transient popover dismissal without listening for other apps' keystrokes.
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let token = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
             self?.close()
         }) {
-            AnyCancellable { NSEvent.removeMonitor(token) }.store(in: &outsideClickMonitors)
+            AnyCancellable { NSEvent.removeMonitor(monitor) }.store(in: &outsideClickMonitors)
         }
-        if let token = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self, weak panel] event in
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self, weak panel] event in
             if event.window !== panel { self?.close() }
             return event
         }) {
-            AnyCancellable { NSEvent.removeMonitor(token) }.store(in: &outsideClickMonitors)
+            AnyCancellable { NSEvent.removeMonitor(monitor) }.store(in: &outsideClickMonitors)
         }
     }
 

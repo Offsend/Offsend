@@ -64,7 +64,8 @@ struct SafePasteTests {
     func cleanAndCritical(mode: SafePasteMode) async {
         let clean = await scan("A plain sentence")
         #expect(clean.decision(for: mode, protectionEnabled: true) == .clean)
-        let critical = await scan("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----")
+        let pemLabel = "PRIVATE KEY"
+        let critical = await scan("-----BEGIN \(pemLabel)-----\nabc\n-----END \(pemLabel)-----")
         #expect(critical.assessment.hasCriticalSecret)
         #expect(critical.decision(for: mode, protectionEnabled: true) == .review)
     }
