@@ -383,6 +383,27 @@ let appTarget = Target.target(
 
 let testTargets: [Target] = [
     .target(
+        name: "SafePasteTests",
+        destinations: .macOS,
+        product: .unitTests,
+        bundleId: "\(bundlePrefix).safepaste.tests",
+        deploymentTargets: macOSDeploymentTarget,
+        // Exercise the app's decision logic without launching a second menu bar app.
+        sources: [
+            "App/Tests/SafePaste/**",
+            "App/Sources/Clipboard/ClipboardAssessment.swift",
+            "App/Sources/SafePaste/SafePasteKeyboard.swift",
+        ],
+        dependencies: [
+            .target(name: "DetectionCore"),
+            .target(name: "RiskScoringCore"),
+            .target(name: "MaskingCore"),
+            .target(name: "OffsendRustBridge"),
+            .target(name: "ClipboardService"),
+            .target(name: "HotkeyService"),
+        ]
+    ),
+    .target(
         name: "DetectionCoreTests",
         destinations: .macOS,
         product: .unitTests,

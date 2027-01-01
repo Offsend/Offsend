@@ -12,11 +12,18 @@ struct SettingsHotkeysPanel: View {
                 hint: OffsendStrings.onboardingHotkeysSubtitle
             ) {
                 OFSettingsRow(label: OffsendStrings.settingsHotkeySafePaste, hint: nil) {
-                    SafePasteShortcutRecorder(title: OffsendStrings.settingsHotkeySafePaste)
+                    recorder(.safePaste, title: OffsendStrings.settingsHotkeySafePaste)
+                }
+                OFSettingsGroupDivider()
+                OFSettingsRow(
+                    label: OffsendStrings.settingsHotkeyDirectMaskAndPaste,
+                    hint: OffsendStrings.settingsHotkeyDirectHint
+                ) {
+                    recorder(.directMaskAndPaste, title: OffsendStrings.settingsHotkeyDirectMaskAndPaste)
                 }
                 OFSettingsGroupDivider()
                 OFSettingsRow(label: OffsendStrings.settingsHotkeyRestorePlaceholders, hint: nil) {
-                    RestorePlaceholdersShortcutRecorder(title: OffsendStrings.settingsHotkeyRestorePlaceholders)
+                    recorder(.restorePlaceholders, title: OffsendStrings.settingsHotkeyRestorePlaceholders)
                 }
             }
 
@@ -44,5 +51,9 @@ struct SettingsHotkeysPanel: View {
                 }
             }
         }
+    }
+
+    private func recorder(_ kind: HotkeyKind, title: String) -> some View {
+        HotkeyShortcutRecorder(kind, title: title, conflictMessage: OffsendStrings.settingsHotkeyConflict)
     }
 }

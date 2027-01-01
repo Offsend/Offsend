@@ -102,7 +102,7 @@ final class AppCoordinator: ObservableObject {
     }
     lazy var detector: SensitiveDataDetecting = RustPreferringDetector(aiDetector: aiModelRegistry)
     let riskEngine: RiskScoring = RustRiskScoringEngine()
-    let maskingEngine: TextMasking = RustMaskingEngine()
+    let maskingEngine = RustMaskingEngine()
     let dockActivationController = DockActivationController()
     let menuBarStatusItemController = MenuBarStatusItemController()
     let store: LocalStoring
@@ -150,14 +150,14 @@ final class AppCoordinator: ObservableObject {
     var openPrepareWindowAction: ((URL?) -> Void)?
     var presentWindowAction: ((String, String?) -> Void)?
 
-    private var safePastePanel: SafePastePanelController?
+    var safePastePanel: SafePastePanelController?
     private var clipboardStatusPanel: ClipboardStatusPanelController?
     var watchAuditTasks: [UUID: Task<Void, Never>] = [:]
     var pendingWatchAuditChanges: [UUID: Set<String>] = [:]
     var pendingWatchAuditNeedsFull: Set<UUID> = []
     var watchAuditRetryTasks: [UUID: Task<Void, Never>] = [:]
     private var permissionsChangeSubscription: AnyCancellable?
-    private var clipboardAssessmentSnapshot: ClipboardAssessmentSnapshot?
+    var clipboardAssessmentSnapshot: ClipboardAssessmentSnapshot?
     private var lastAppliedLaunchAtLoginPreference: Bool?
     private var lastAppliedDirectoryWatchSnapshot: DirectoryWatchSettingsSnapshot
     var aiModelDownloadTask: Task<Void, Never>?
@@ -231,6 +231,7 @@ final class AppCoordinator: ObservableObject {
 
         menuBarStatusItemController.configureActions(
             safePaste: { [weak self] in self?.performSafePaste() },
+            directMaskAndPaste: { [weak self] in self?.performSafePaste(mode: .direct) },
             showClipboardStatus: { [weak self] in self?.showClipboardStatus() },
             restore: { [weak self] in self?.restorePlaceholders() },
             refreshBeforeOpen: { [weak self] in self?.refreshMenuBarStatusItem() },
@@ -255,6 +256,7 @@ final class AppCoordinator: ObservableObject {
 
         hotkeyService.register(
             safePaste: { [weak self] in self?.performSafePaste() },
+            directMaskAndPaste: { [weak self] in self?.performSafePaste(mode: .direct) },
             restore: { [weak self] in self?.restorePlaceholders() }
         )
         applyClipboardMonitoringPreference()
@@ -299,7 +301,7 @@ final class AppCoordinator: ObservableObject {
         return tariffFeatures.safePasteUnlimited
     }
 
-    private var effectiveMappingTTL: MappingTTL {
+    var effectiveMappingTTL: MappingTTL {
         MappingTTL.effective(settings.mappingTTL, extendedTTLAllowed: extendedMappingTTLAllowed)
     }
 
@@ -324,42 +326,6 @@ final class AppCoordinator: ObservableObject {
         sparkleUpdater.checkForUpdates(sender: sender)
     }
 
-    func performSafePaste() {
-        guard settings.protectionEnabled else {
-            pasteOriginalFromClipboard()
-            return
-        }
-
-        guard let text = clipboardService.readString(), !text.isEmpty else {
-            lastStatusMessage = OffsendStrings.statusClipboardHasNoText
-            return
-        }
-
-        if let snapshot = clipboardAssessmentSnapshot(for: text) {
-            analytics.track(.safePasteUsed(
-                riskLevel: snapshot.assessment.level,
-                entityCount: snapshot.detection.entities.count,
-                usedCachedScan: true
-            ))
-            handleSafePaste(snapshot: snapshot)
-            return
-        }
-
-        lastStatusMessage = OffsendStrings.statusClipboardScanning
-        runClipboardAssessment(for: text) { [weak self] detection, assessment in
-            guard let self else { return }
-            rememberClipboardAssessment(text: text, detection: detection, assessment: assessment)
-            analytics.track(.safePasteUsed(
-                riskLevel: assessment.level,
-                entityCount: detection.entities.count,
-                usedCachedScan: false
-            ))
-            handleSafePaste(
-                snapshot: ClipboardAssessmentSnapshot(text: text, detection: detection, assessment: assessment)
-            )
-        }
-    }
-
     func restorePlaceholders() {
         guard let text = clipboardService.readString(), !text.isEmpty else {
             lastStatusMessage = OffsendStrings.statusClipboardHasNoTextToRestore
@@ -374,7 +340,10 @@ final class AppCoordinator: ObservableObject {
             analytics.track(.restoreUsed)
             let pastedIntoActiveApp = settings.restoreBehavior == .pasteIntoActiveApp && pasteService.canPasteIntoActiveApp
             if pastedIntoActiveApp {
-                pasteText(restored)
+                guard pasteText(restored) else {
+                    lastStatusMessage = OffsendStrings.statusSafePasteFailed
+                    return
+                }
             } else {
                 clipboardService.writeString(restored)
             }
@@ -391,110 +360,6 @@ final class AppCoordinator: ObservableObject {
         } catch {
             lastStatusMessage = OffsendStrings.statusRestoreFailed(error.localizedDescription)
         }
-    }
-
-    func showClipboardStatus() {
-        guard let text = clipboardService.readString(), !text.isEmpty else {
-            lastStatusMessage = OffsendStrings.statusClipboardHasNoText
-            refreshMenuBarStatusItem()
-            return
-        }
-
-        if let snapshot = clipboardAssessmentSnapshot(for: text) {
-            presentClipboardStatus(from: snapshot)
-            return
-        }
-
-        lastStatusMessage = OffsendStrings.statusClipboardScanning
-        runClipboardAssessment(for: text) { [weak self] detection, assessment in
-            guard let self else { return }
-            rememberClipboardAssessment(text: text, detection: detection, assessment: assessment)
-            presentClipboardStatus(
-                from: ClipboardAssessmentSnapshot(text: text, detection: detection, assessment: assessment)
-            )
-        }
-    }
-
-    private func presentClipboardStatus(from snapshot: ClipboardAssessmentSnapshot) {
-        guard !snapshot.detection.entities.isEmpty, snapshot.assessment.recommendedAction != .allow else {
-            clipboardAssessmentStatus = .safe
-            lastStatusMessage = snapshot.detection.wasTruncated
-                ? OffsendStrings.statusClipboardLooksSafeScanned
-                : OffsendStrings.statusClipboardLooksSafe
-            showClipboardStatusPopup(assessment: snapshot.assessment, wasTruncated: snapshot.detection.wasTruncated)
-            return
-        }
-
-        clipboardAssessmentStatus = resolvedClipboardAssessmentStatus(
-            for: snapshot.detection,
-            assessment: snapshot.assessment
-        )
-        lastStatusMessage = OffsendStrings.statusClipboardRiskDetected(
-            AppLocalization.riskLevelName(snapshot.assessment.level)
-        )
-        showSafePastePopup(
-            originalText: snapshot.detection.scannedText,
-            entities: snapshot.detection.entities,
-            assessment: snapshot.assessment,
-            wasTruncated: snapshot.detection.wasTruncated
-        )
-    }
-
-    func maskAndPaste(originalText: String, entities: [SensitiveEntity]) {
-        let result = maskingEngine.mask(text: originalText, entities: entities, ttl: effectiveMappingTTL)
-        do {
-            try store.saveMapping(result)
-        } catch {
-            // Without a persisted mapping the placeholders can never be restored, so abort instead of pasting.
-            lastStatusMessage = OffsendStrings.statusCouldNotSaveMapping(error.localizedDescription)
-            return
-        }
-        try? refreshMappingSummaries()
-        analytics.track(.maskApplied)
-
-        if pasteService.canPasteIntoActiveApp {
-            pasteText(result.maskedText)
-            lastStatusMessage = OffsendStrings.statusMaskedTextPasted
-            if settings.preserveOriginalClipboard {
-                syncClipboardAssessmentStatus(for: result.maskedText)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
-                    self?.syncClipboardAssessmentFromCurrentPasteboard()
-                }
-            } else {
-                syncClipboardAssessmentStatus(for: result.maskedText)
-            }
-        } else {
-            clipboardService.writeString(result.maskedText)
-            lastStatusMessage = OffsendStrings.statusAccessibilityMissingSafeVersionCopied
-            syncClipboardAssessmentStatus(for: result.maskedText)
-        }
-    }
-
-    func pasteOriginal(originalText: String, assessment: RiskAssessment) {
-        guard !assessment.hasCriticalSecret || settings.allowPasteOriginalForCriticalSecrets else {
-            lastStatusMessage = OffsendStrings.statusCriticalSecretBlocked
-            return
-        }
-        analytics.track(.pasteOriginalChosen(riskLevel: assessment.level))
-        pasteText(originalText)
-        lastStatusMessage = OffsendStrings.statusOriginalTextPasted
-    }
-
-    func copySafeVersion(originalText: String, entities: [SensitiveEntity]) {
-        let result = maskingEngine.mask(text: originalText, entities: entities, ttl: effectiveMappingTTL)
-        do {
-            try store.saveMapping(result)
-        } catch {
-            // Without a persisted mapping the placeholders can never be restored, so abort instead of copying.
-            lastStatusMessage = OffsendStrings.statusCouldNotSaveMapping(error.localizedDescription)
-            return
-        }
-        try? refreshMappingSummaries()
-        clipboardService.writeString(result.maskedText)
-        analytics.track(.maskApplied)
-        lastStatusMessage = OffsendStrings.statusSafeVersionCopied
-
-        syncClipboardAssessmentStatus(for: result.maskedText)
     }
 
     func completeOnboarding() {
@@ -915,94 +780,18 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func pasteOriginalFromClipboard() {
-        guard pasteService.canPasteIntoActiveApp else {
-            lastStatusMessage = OffsendStrings.statusAccessibilityMissingClipboardUnchanged
-            return
+    func pasteText(_ text: String, into destination: PasteDestination? = nil) -> Bool {
+        func send() -> Bool {
+            if let destination { return pasteService.paste(into: destination) }
+            return pasteService.pasteIntoActiveApp()
         }
-        pasteService.pasteIntoActiveApp()
-    }
-
-    @discardableResult
-    private func handleNoRiskClipboardText(_ text: String) -> String? {
-        switch settings.defaultNoRiskAction {
-        case .pasteOriginal:
-            guard pasteService.canPasteIntoActiveApp else {
-                return OffsendStrings.statusAccessibilityMissingClipboardUnchanged
-            }
-            pasteService.pasteIntoActiveApp()
-            return nil
-        case .copyOriginal:
-            clipboardService.writeString(text)
-            return nil
-        case .showToast:
-            return nil
-        }
-    }
-
-    private func pasteText(_ text: String) {
         if settings.preserveOriginalClipboard {
-            clipboardService.temporarilyWrite(text, restoreAfter: 0.8) {
-                self.pasteService.pasteIntoActiveApp()
-            }
-        } else {
-            clipboardService.writeString(text)
-            pasteService.pasteIntoActiveApp()
+            return clipboardService.temporarilyWrite(text, restoreAfter: 0.8, operation: send)
         }
+        return clipboardService.writeString(text) && send()
     }
 
-    private func handleMonitoredClipboardText(_ text: String) {
-        guard settings.protectionEnabled, settings.clipboardMonitoringEnabled else {
-            clipboardAssessmentStatus = .idle
-            return
-        }
-
-        if let snapshot = clipboardAssessmentSnapshot(for: text) {
-            applyMonitoredClipboardAssessment(snapshot)
-            return
-        }
-
-        runClipboardAssessment(for: text) { [weak self] detection, assessment in
-            guard let self else { return }
-            rememberClipboardAssessment(text: text, detection: detection, assessment: assessment)
-            applyMonitoredClipboardAssessment(
-                ClipboardAssessmentSnapshot(text: text, detection: detection, assessment: assessment)
-            )
-        }
-    }
-
-    private func applyMonitoredClipboardAssessment(_ snapshot: ClipboardAssessmentSnapshot) {
-        if let excludedApplicationName = frontmostExcludedClipboardApplicationName() {
-            clipboardAssessmentStatus = .idle
-            lastStatusMessage = OffsendStrings.statusClipboardMonitoringPausedForApp(excludedApplicationName)
-            refreshMenuBarStatusItem()
-            return
-        }
-
-        guard !snapshot.detection.entities.isEmpty, snapshot.assessment.recommendedAction != .allow else {
-            clipboardAssessmentStatus = .safe
-            lastStatusMessage = snapshot.detection.wasTruncated
-                ? OffsendStrings.statusClipboardLooksSafeScanned
-                : OffsendStrings.statusClipboardLooksSafe
-            return
-        }
-
-        clipboardAssessmentStatus = resolvedClipboardAssessmentStatus(
-            for: snapshot.detection,
-            assessment: snapshot.assessment
-        )
-        lastStatusMessage = OffsendStrings.statusClipboardRiskDetected(
-            AppLocalization.riskLevelName(snapshot.assessment.level)
-        )
-        showSafePastePopup(
-            originalText: snapshot.detection.scannedText,
-            entities: snapshot.detection.entities,
-            assessment: snapshot.assessment,
-            wasTruncated: snapshot.detection.wasTruncated
-        )
-    }
-
-    private func resolvedClipboardAssessmentStatus(for detection: DetectionResult, assessment: RiskAssessment) -> ClipboardAssessmentStatus {
+    func resolvedClipboardAssessmentStatus(for detection: DetectionResult, assessment: RiskAssessment) -> ClipboardAssessmentStatus {
         guard !detection.entities.isEmpty else { return .safe }
         switch assessment.recommendedAction {
         case .allow:
@@ -1016,77 +805,7 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private var activeCustomDictionaries: [CustomDictionaryItem] {
-        tariffFeatures.customDictionaries ? customDictionaries : []
-    }
-
-    private func rememberClipboardAssessment(text: String, detection: DetectionResult, assessment: RiskAssessment) {
-        clipboardAssessmentSnapshot = ClipboardAssessmentSnapshot(text: text, detection: detection, assessment: assessment)
-    }
-
-    private func syncClipboardAssessmentStatus(for text: String) {
-        runClipboardAssessment(for: text) { [weak self] detection, assessment in
-            guard let self else { return }
-            rememberClipboardAssessment(text: text, detection: detection, assessment: assessment)
-
-            guard settings.protectionEnabled, settings.clipboardMonitoringEnabled else {
-                clipboardAssessmentStatus = .idle
-                return
-            }
-
-            if frontmostExcludedClipboardApplicationName() != nil {
-                clipboardAssessmentStatus = .idle
-                return
-            }
-
-            guard !detection.entities.isEmpty, assessment.recommendedAction != .allow else {
-                clipboardAssessmentStatus = .safe
-                return
-            }
-
-            clipboardAssessmentStatus = resolvedClipboardAssessmentStatus(for: detection, assessment: assessment)
-        }
-    }
-
-    private func syncClipboardAssessmentFromCurrentPasteboard() {
-        guard let text = clipboardService.readString(), !text.isEmpty else {
-            clipboardAssessmentStatus = .idle
-            return
-        }
-        syncClipboardAssessmentStatus(for: text)
-    }
-
-    private func clipboardAssessmentSnapshot(for text: String) -> ClipboardAssessmentSnapshot? {
-        guard let snapshot = clipboardAssessmentSnapshot, snapshot.text == text else {
-            return nil
-        }
-
-        return snapshot
-    }
-
-    private func handleSafePaste(snapshot: ClipboardAssessmentSnapshot) {
-        guard snapshot.hasRisk else {
-            clipboardAssessmentStatus = .safe
-            if let statusOverride = handleNoRiskClipboardText(snapshot.text) {
-                lastStatusMessage = statusOverride
-            } else {
-                lastStatusMessage = snapshot.detection.wasTruncated ? OffsendStrings.statusNoSensitiveDataScanned : OffsendStrings.statusNoSensitiveData
-            }
-            return
-        }
-
-        clipboardAssessmentStatus = resolvedClipboardAssessmentStatus(for: snapshot.detection, assessment: snapshot.assessment)
-
-        // Always confirm through the popup so per-type masking toggles apply on the cached path too.
-        showSafePastePopup(
-            originalText: snapshot.detection.scannedText,
-            entities: snapshot.detection.entities,
-            assessment: snapshot.assessment,
-            wasTruncated: snapshot.detection.wasTruncated
-        )
-    }
-
-    private func frontmostExcludedClipboardApplicationName() -> String? {
+    func frontmostExcludedClipboardApplicationName() -> String? {
         guard let bundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
             return nil
         }
@@ -1097,32 +816,7 @@ final class AppCoordinator: ObservableObject {
         )?.displayName
     }
 
-    private func showSafePastePopup(
-        originalText: String,
-        entities: [SensitiveEntity],
-        assessment: RiskAssessment,
-        wasTruncated: Bool
-    ) {
-        safePastePanel?.close()
-        safePastePanel = SafePastePanelController(
-            originalText: originalText,
-            entities: entities,
-            assessment: assessment,
-            wasTruncated: wasTruncated,
-            onMaskAndPaste: { [weak self] enabledEntities in self?.maskAndPaste(originalText: originalText, entities: enabledEntities) },
-            onCopySafeVersion: { [weak self] enabledEntities in self?.copySafeVersion(originalText: originalText, entities: enabledEntities) },
-            onPasteOriginal: { [weak self] in self?.pasteOriginal(originalText: originalText, assessment: assessment) },
-            onCancel: { [weak self] in self?.lastStatusMessage = OffsendStrings.statusSafePasteCancelled },
-            onClose: { [weak self] panel in
-                guard let self, self.safePastePanel === panel else { return }
-                self.safePastePanel = nil
-            }
-        )
-        safePastePanel?.show(from: menuBarStatusItemController.statusItem)
-        refreshMenuBarStatusItem()
-    }
-
-    private func showClipboardStatusPopup(assessment: RiskAssessment, wasTruncated: Bool) {
+    func showClipboardStatusPopup(assessment: RiskAssessment, wasTruncated: Bool) {
         clipboardStatusPanel?.close()
         clipboardStatusPanel = ClipboardStatusPanelController(
             title: OffsendStrings.clipboardStatusSafeTitle,
@@ -1188,9 +882,8 @@ final class AppCoordinator: ObservableObject {
         }
 
         clipboardService.startMonitoring { [weak self] text in
-            Task { @MainActor [weak self] in
-                self?.handleMonitoredClipboardText(text)
-            }
+            // The clipboard timer is installed on RunLoop.main.
+            MainActor.assumeIsolated { self?.handleMonitoredClipboardText(text) }
         }
         syncClipboardAssessmentFromCurrentPasteboard()
     }

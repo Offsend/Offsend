@@ -3,8 +3,8 @@ import Foundation
 
 public protocol ClipboardServicing {
     func readString() -> String?
-    func writeString(_ string: String)
-    func temporarilyWrite(_ string: String, restoreAfter delay: TimeInterval, operation: @escaping () -> Void)
+    @discardableResult func writeString(_ string: String) -> Bool
+    @discardableResult func temporarilyWrite(_ string: String, restoreAfter delay: TimeInterval, operation: () -> Bool) -> Bool
     func startMonitoring(interval: TimeInterval, onStringChange: @escaping (String) -> Void)
     func stopMonitoring()
 }
@@ -25,21 +25,30 @@ public final class ClipboardService: ClipboardServicing {
         pasteboard.string(forType: .string)
     }
 
-    public func writeString(_ string: String) {
+    public var changeCount: Int { pasteboard.changeCount }
+
+    @discardableResult
+    public func writeString(_ string: String) -> Bool {
         pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
-        markCurrentPasteboardAsObserved()
+        guard pasteboard.setString(string, forType: .string) else { return false }
+        let version = changeCount
+        guard readString()?.utf8.elementsEqual(string.utf8) == true else { return false }
+        return markObserved(text: string, version: version)
     }
 
-    public func temporarilyWrite(_ string: String, restoreAfter delay: TimeInterval = 0.8, operation: @escaping () -> Void) {
+    @discardableResult
+    public func temporarilyWrite(_ string: String, restoreAfter delay: TimeInterval = 0.8, operation: () -> Bool) -> Bool {
         let original = readString()
-        writeString(string)
-        operation()
+        guard writeString(string) else { return false }
+        let writtenVersion = changeCount
+        let sent = operation()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, let original else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (sent ? delay : 0)) { [weak self] in
+            // A new copy (even of the same text) belongs to the user.
+            guard let self, let original, self.changeCount == writtenVersion else { return }
             self.writeString(original)
         }
+        return sent
     }
 
     public func startMonitoring(interval: TimeInterval = 0.6, onStringChange: @escaping (String) -> Void) {
@@ -72,6 +81,13 @@ public final class ClipboardService: ClipboardServicing {
 
         lastObservedString = currentString
         onStringChange(currentString)
+    }
+
+    public func markObserved(text: String, version: Int) -> Bool {
+        guard changeCount == version else { return false }
+        lastObservedChangeCount = version
+        lastObservedString = text
+        return true
     }
 
     private func markCurrentPasteboardAsObserved() {

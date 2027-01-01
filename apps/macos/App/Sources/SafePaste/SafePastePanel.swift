@@ -1,6 +1,8 @@
 import AppUIKit
 import AppKit
+import Combine
 import DetectionCore
+import OffsendRustBridge
 import HotkeyService
 import RiskScoringCore
 import SwiftUI
@@ -8,68 +10,148 @@ import SwiftUI
 @MainActor
 final class SafePastePanelController: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
-    private var onClose: ((SafePastePanelController) -> Void)?
+    private var passivePanel: NSPanel?
+    private var outsideClickMonitors = Set<AnyCancellable>()
+    private let events = PassthroughSubject<SafePasteKey, Never>()
+    private let interactive: Bool
+    private var pendingAction: SafePastePopupAction?
+    private var onClose: ((SafePastePanelController, SafePastePopupAction?) -> Void)?
+    private var keyMonitor: AnyCancellable?
 
     init(
         originalText: String,
         entities: [SensitiveEntity],
         assessment: RiskAssessment,
         wasTruncated: Bool,
-        onMaskAndPaste: @escaping ([SensitiveEntity]) -> Void,
-        onCopySafeVersion: @escaping ([SensitiveEntity]) -> Void,
-        onPasteOriginal: @escaping () -> Void,
-        onCancel: @escaping () -> Void,
-        onClose: @escaping (SafePastePanelController) -> Void
+        interactive: Bool,
+        onClose: @escaping (SafePastePanelController, SafePastePopupAction?) -> Void
     ) {
         self.onClose = onClose
+        self.interactive = interactive
         super.init()
         let rootView = SafePastePopupView(
             originalText: originalText,
             entities: entities,
             assessment: assessment,
             wasTruncated: wasTruncated,
+            interactive: interactive,
+            events: events,
             close: { [weak self] action in
-                self?.popover.performClose(nil)
-                switch action {
-                case .maskAndPaste(let enabledEntities):
-                    onMaskAndPaste(enabledEntities)
-                case .copySafeVersion(let enabledEntities):
-                    onCopySafeVersion(enabledEntities)
-                case .pasteOriginal:
-                    onPasteOriginal()
-                case .cancel:
-                    onCancel()
-                }
+                guard let self, self.pendingAction == nil else { return }
+                self.pendingAction = action
+                self.dismiss()
             }
         )
+        let host = NSHostingController(rootView: rootView)
+        if interactive {
+            popover.behavior = .transient
+            popover.animates = false
+            popover.contentSize = NSSize(width: 380, height: 500)
+            popover.contentViewController = host
+            popover.delegate = self
+        } else {
+            // Even without NSApp.activate(), an NSPopover can become key over another app.
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.becomesKeyOnlyIfNeeded = true
+            panel.hidesOnDeactivate = false
+            panel.isReleasedWhenClosed = false
+            panel.level = .statusBar
+            panel.collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary]
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.contentViewController = host
+            passivePanel = panel
+        }
+    }
 
-        popover.behavior = .transient
-        popover.contentSize = NSSize(width: 380, height: 500)
-        popover.contentViewController = NSHostingController(rootView: rootView)
-        popover.delegate = self
+    var hasKeyboardFocus: Bool {
+        interactive && popover.isShown && popover.contentViewController?.view.window?.isKeyWindow == true
+    }
+
+    func requestDirectPaste() {
+        events.send(.direct)
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        guard interactive, let view = popover.contentViewController?.view, let window = view.window else { return }
+        window.makeKey()
+        window.makeFirstResponder(view)
+        // Scope shortcuts to this exact window. Tab also works with macOS Keyboard Navigation off.
+        if let token = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self, weak window] event in
+            guard let self, let window, event.window === window, window.isKeyWindow,
+                  let key = SafePasteKey(event: event) else { return event }
+            if !event.isARepeat || key == .next || key == .previous { self.events.send(key) }
+            return nil
+        }) {
+            keyMonitor = AnyCancellable { NSEvent.removeMonitor(token) }
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {
-        onClose?(self)
+        keyMonitor = nil
+        finish()
+    }
+
+    private func finish() {
+        onClose?(self, pendingAction)
         onClose = nil
     }
 
     func show(from statusItem: NSStatusItem) {
-        if popover.isShown {
-            popover.performClose(nil)
+        guard let button = statusItem.button, let anchor = button.window else {
+            finish()
+            return
         }
+        if let passivePanel {
+            showWarning(passivePanel, below: anchor)
+            return
+        }
+        if #available(macOS 14, *) { NSApp.activate() }
+        else { NSApp.activate(ignoringOtherApps: true) }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    }
 
-        if let button = statusItem.button {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    private func showWarning(_ panel: NSPanel, below anchor: NSWindow) {
+        guard let view = panel.contentView else { return }
+        let visible = anchor.screen?.visibleFrame ?? anchor.frame
+        panel.setContentSize(view.fittingSize)
+        let x = min(anchor.frame.midX - panel.frame.width / 2, visible.maxX - panel.frame.width - 8)
+        panel.setFrameTopLeftPoint(NSPoint(x: max(x, visible.minX + 8), y: anchor.frame.minY - 5))
+        panel.orderFrontRegardless()
+
+        // Match transient popover dismissal without listening for other apps' keystrokes.
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let token = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            self?.close()
+        }) {
+            AnyCancellable { NSEvent.removeMonitor(token) }.store(in: &outsideClickMonitors)
+        }
+        if let token = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self, weak panel] event in
+            if event.window !== panel { self?.close() }
+            return event
+        }) {
+            AnyCancellable { NSEvent.removeMonitor(token) }.store(in: &outsideClickMonitors)
+        }
+    }
+
+    private func dismiss() {
+        if let passivePanel {
+            outsideClickMonitors.removeAll()
+            passivePanel.orderOut(nil)
+            finish()
+        } else {
+            popover.performClose(nil)
         }
     }
 
     func close() {
-        popover.performClose(nil)
+        pendingAction = nil
+        dismiss()
     }
 }
 
-private enum SafePastePopupAction {
+enum SafePastePopupAction {
     case maskAndPaste([SensitiveEntity])
     case copySafeVersion([SensitiveEntity])
     case pasteOriginal
@@ -81,23 +163,31 @@ private struct SafePastePopupView: View {
     let entities: [SensitiveEntity]
     let assessment: RiskAssessment
     let wasTruncated: Bool
+    let events: PassthroughSubject<SafePasteKey, Never>
     let close: (SafePastePopupAction) -> Void
 
     @State private var safePasteHotkey = HotkeyDisplay.safePaste
     @State private var maskedTypes: Set<SensitiveEntityType>
+    @State private var expandedTypes = Set<SensitiveEntityType>()
+    @State private var focus: SafePasteControl?
+    @FocusState private var buttonFocus: SafePasteControl?
 
     init(
         originalText: String,
         entities: [SensitiveEntity],
         assessment: RiskAssessment,
         wasTruncated: Bool,
+        interactive: Bool,
+        events: PassthroughSubject<SafePasteKey, Never>,
         close: @escaping (SafePastePopupAction) -> Void
     ) {
         self.originalText = originalText
         self.entities = entities
         self.assessment = assessment
         self.wasTruncated = wasTruncated
+        self.events = events
         self.close = close
+        _focus = State(initialValue: interactive ? .primary : nil)
         _maskedTypes = State(initialValue: Set(entities.map(\.type)))
     }
 
@@ -115,13 +205,15 @@ private struct SafePastePopupView: View {
                 bodySection
                 actionsSection
                 OFDivider()
-                OFPrivacyFooter(hotkey: safePasteHotkey)
+                OFPrivacyFooter(hotkey: safePasteHotkey.isEmpty ? nil : safePasteHotkey)
             }
             .frame(maxWidth: .infinity)
         }
         .onAppear {
             safePasteHotkey = HotkeyDisplay.safePaste
+            if let focus { buttonFocus = focus }
         }
+        .onReceive(events, perform: handleKey)
         .onReceive(NotificationCenter.default.publisher(for: .keyboardShortcutDidChange)) { _ in
             safePasteHotkey = HotkeyDisplay.safePaste
         }
@@ -249,7 +341,10 @@ private struct SafePastePopupView: View {
                         severity: severity(for: type),
                         values: previewValues(for: type)
                     ),
-                    isOn: binding(for: type)
+                    isOn: binding(for: type),
+                    isExpanded: expansion(for: type),
+                    highlightDisclosure: focus == .disclosure(type),
+                    highlightToggle: focus == .category(type)
                 )
             }
         }
@@ -261,21 +356,29 @@ private struct SafePastePopupView: View {
                 title: primaryActionTitle,
                 variant: .primary,
                 icon: primaryActionIcon,
-                fillsWidth: true
-            ) {
-                close(assessment.hasCriticalSecret ? .copySafeVersion(enabledEntities) : .maskAndPaste(enabledEntities))
-            }
+                fillsWidth: true,
+                disabled: maskedTypes.isEmpty,
+                action: confirm
+            )
+            .focused($buttonFocus, equals: .primary)
+            .overlay(focusRing(.primary))
             .keyboardShortcut(.defaultAction)
 
             HStack(spacing: 8) {
                 OFButton(title: OffsendStrings.safePasteActionCancel, variant: .ghost, fillsWidth: true) {
                     close(.cancel)
                 }
+                .focused($buttonFocus, equals: .cancel)
+                .overlay(focusRing(.cancel))
+                .keyboardShortcut(.cancelAction)
 
                 if !assessment.hasCriticalSecret {
                     OFButton(title: OffsendStrings.safePasteActionPasteOriginal, variant: .outline, fillsWidth: true) {
                         close(.pasteOriginal)
                     }
+                    .focused($buttonFocus, equals: .original)
+                    .overlay(focusRing(.original))
+                    .keyboardShortcut(.return, modifiers: .option)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -324,22 +427,55 @@ private struct SafePastePopupView: View {
     }
 
     private var maskedPreview: String {
-        let sortedEntities = enabledEntities.sorted { $0.range.lowerBound < $1.range.lowerBound }
-        var counters: [SensitiveEntityType: Int] = [:]
-        var replacements: [(range: Range<String.Index>, placeholder: String)] = []
+        guard !maskedTypes.isEmpty else { return originalText }
+        return (try? RustMaskingEngine().maskForPaste(
+            text: originalText, entities: enabledEntities, ttl: .neverStore
+        ).maskedText) ?? OffsendStrings.statusSafePasteMaskFailed
+    }
 
-        for entity in sortedEntities {
-            let nextCount = (counters[entity.type] ?? 0) + 1
-            counters[entity.type] = nextCount
-            replacements.append((entity.range, "{{\(entity.type.placeholderPrefix)_\(nextCount)}}"))
+    private func confirm() {
+        guard !maskedTypes.isEmpty else { return }
+        close(assessment.hasCriticalSecret ? .copySafeVersion(enabledEntities) : .maskAndPaste(enabledEntities))
+    }
+
+    private func expansion(for type: SensitiveEntityType) -> Binding<Bool> {
+        Binding(get: { expandedTypes.contains(type) }, set: { expanded in
+            if expanded { expandedTypes.insert(type) } else { expandedTypes.remove(type) }
+        })
+    }
+
+    @ViewBuilder private func focusRing(_ control: SafePasteControl) -> some View {
+        if focus == control {
+            RoundedRectangle(cornerRadius: OFRadius.sm)
+                .stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                .allowsHitTesting(false)
         }
+    }
 
-        var output = originalText
-        for replacement in replacements.reversed() {
-            output.replaceSubrange(replacement.range, with: replacement.placeholder)
+    private func handleKey(_ key: SafePasteKey) {
+        switch key {
+        case .next, .previous:
+            let controls = SafePasteControl.controls(counts: counts, critical: assessment.hasCriticalSecret)
+            focus = (focus ?? .primary).moved(in: controls, backwards: key == .previous)
+            buttonFocus = focus
+        case .primary:
+            confirm()
+        case .cancel:
+            close(.cancel)
+        case .original:
+            if !assessment.hasCriticalSecret { close(.pasteOriginal) }
+        case .direct:
+            if !assessment.hasCriticalSecret && !wasTruncated { close(.maskAndPaste(entities)) }
+        case .activate:
+            switch focus {
+            case .primary: confirm()
+            case .original: handleKey(.original)
+            case .cancel: close(.cancel)
+            case .category(let type): binding(for: type).wrappedValue.toggle()
+            case .disclosure(let type): expansion(for: type).wrappedValue.toggle()
+            case nil: break
+            }
         }
-
-        return output
     }
 
     private var allTypesMasked: Bool {

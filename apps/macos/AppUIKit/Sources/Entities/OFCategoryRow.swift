@@ -28,9 +28,17 @@ public struct OFCategoryRow: View {
     private let entity: OFDetectedEntity
     private let isOn: Binding<Bool>?
 
-    @State private var isExpanded = false
+    @Binding private var isExpanded: Bool
+    private let highlightDisclosure: Bool
+    private let highlightToggle: Bool
 
-    public init(entity: OFDetectedEntity, isOn: Binding<Bool>? = nil) {
+    public init(
+        entity: OFDetectedEntity, isOn: Binding<Bool>?, isExpanded: Binding<Bool>,
+        highlightDisclosure: Bool, highlightToggle: Bool
+    ) {
+        _isExpanded = isExpanded
+        self.highlightDisclosure = highlightDisclosure
+        self.highlightToggle = highlightToggle
         self.entity = entity
         self.isOn = isOn
     }
@@ -73,6 +81,8 @@ public struct OFCategoryRow: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .tint(severityColor)
+                        .accessibilityLabel(entity.label)
+                        .overlay(focusRing(highlightToggle))
                 }
             }
 
@@ -120,8 +130,19 @@ public struct OFCategoryRow: View {
                 content
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(entity.label)
+            .overlay(focusRing(highlightDisclosure))
         } else {
             content
+        }
+    }
+
+    @ViewBuilder private func focusRing(_ visible: Bool) -> some View {
+        if visible {
+            Capsule()
+                .stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                .padding(-2)
+                .allowsHitTesting(false)
         }
     }
 

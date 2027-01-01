@@ -333,7 +333,7 @@ extension AppCoordinator {
         }
     }
 
-    private var wantsAIDetection: Bool {
+    var wantsAIDetection: Bool {
         guard settings.aiDetectionEnabled,
               let modelID = settings.selectedAIModelID else { return false }
         return installedAIModels.contains { $0.id == modelID }

@@ -69,8 +69,13 @@
 "status.clipboardLooksSafe" = "Clipboard looks safe";
 "status.clipboardRiskDetected" = "Clipboard risk detected: %@";
 "status.clipboardMonitoringPausedForApp" = "Clipboard monitoring paused for %@";
+"status.safePasteScanFailed" = "The clipboard scan was incomplete. Nothing was pasted.";
+"status.safePasteMaskFailed" = "Could not mask every selected value. Nothing was pasted.";
+"status.safePasteOff" = "Safe Paste is off. Enable protection to mask and paste.";
+"status.safePasteTargetChanged" = "The app or clipboard changed. Paste canceled.";
+"status.safePasteFailed" = "Could not send the paste command.";
 "status.safePasteCancelled" = "Safe Paste canceled";
-"status.sampleCopied" = "Sample copied. Press Command + Shift + V in any text field.";
+"status.sampleCopied" = "Sample copied. Use Safe Paste in a text field.";
 "status.sparkleReleaseBuilds" = "Sparkle update feed is configured for release builds.";
 "status.settingsFlagsReset" = "Settings flags reset";
 
@@ -99,7 +104,7 @@
 "onboarding.privacy.subtitle" = "Directory audits and clipboard scans run locally. You decide when Offsend reads the clipboard.";
 
 "onboarding.hotkeys.title" = "Keyboard shortcuts";
-"onboarding.hotkeys.subtitle" = "Safe Paste masks text; Restore puts originals back.";
+"onboarding.hotkeys.subtitle" = "Review sensitive values before pasting. Restore puts originals back.";
 "onboarding.hotkeys.safePaste" = "Mask before paste";
 "onboarding.hotkeys.restore" = "Restore originals";
 "onboarding.hotkeys.settings" = "Change shortcuts";
@@ -122,7 +127,8 @@
 "onboarding.directoryWatch.added" = "Monitoring %@";
 "onboarding.directoryWatch.skipHint" = "You can add more folders anytime in Settings → Directory Check.";
 "onboarding.sample.title" = "Try Safe Paste now";
-"onboarding.sample.subtitle" = "Copy the sample, paste into any text field, then press %@.";
+"onboarding.sample.fromMenu" = "Copy the sample, place the cursor in a text field, then choose Safe Paste with Review from the menu bar.";
+"onboarding.sample.subtitle" = "Copy the sample, place the cursor in a text field, then press %@.";
 "onboarding.sample.description" = "Sensitive parts become placeholders like {{EMAIL_1}}.";
 "onboarding.sample.copy" = "Copy sample";
 
@@ -132,7 +138,7 @@
 "menu.clipboardStatus.safe" = "Clipboard: Safe";
 "menu.clipboardStatus.warning" = "Clipboard: Review suggested";
 "menu.clipboardStatus.risk" = "Clipboard: Risk detected";
-"menu.safePaste" = "Safe Paste";
+"menu.safePaste" = "Safe Paste with Review";
 "menu.restorePlaceholders" = "Restore Placeholders";
 "menu.protection" = "Safe Paste: %@";
 "menu.clipboardMonitoring" = "Clipboard Monitoring: %@";
@@ -316,9 +322,9 @@
 "settings.ai.modelLoad.ready" = "Ready — %@";
 "settings.ai.modelLoad.failed" = "Load failed — %@: %@";
 "settings.hotkeys.popupSection" = "Inside the popup";
-"settings.hotkeys.popupHint" = "Shown on the Safe Paste window.";
-"settings.hotkeys.maskAndPaste" = "Mask & Paste";
-"settings.hotkeys.pasteOriginal" = "Paste original";
+"settings.hotkeys.popupHint" = "Tab and Shift-Tab move between controls. Space activates the selected control.";
+"settings.hotkeys.maskAndPaste" = "Mask & Paste (copy for critical secrets)";
+"settings.hotkeys.pasteOriginal" = "Paste original when available";
 "settings.hotkeys.cancel" = "Cancel / dismiss";
 "settings.general.statusOnTitle" = "Safe Paste is on";
 "settings.general.statusOffTitle" = "Safe Paste is off";
@@ -431,7 +437,10 @@
 "settings.defaultAction.copyOriginalDetail" = "Leave the text in your clipboard and paste manually when ready.";
 "settings.defaultAction.showToast" = "Status only";
 "settings.defaultAction.showToastDetail" = "Show a confirmation without pasting or changing the clipboard.";
-"settings.hotkey.safePaste" = "Safe Paste";
+"settings.hotkey.safePaste" = "Safe Paste with Review";
+"settings.hotkey.directMaskAndPaste" = "Direct Mask & Paste";
+"settings.hotkey.directHint" = "Assign a shortcut to mask all detections without review. Critical secrets still require review.";
+"settings.hotkey.conflict" = "Choose a different shortcut. ⌘V is reserved for Paste and each Offsend action needs its own shortcut.";
 "settings.hotkey.restorePlaceholders" = "Restore placeholders";
 "settings.resetToDefaults" = "Reset to defaults";
 "settings.detectors" = "Detectors";
