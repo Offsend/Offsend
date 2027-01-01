@@ -1,5 +1,5 @@
 {
-  "originHash": "286cc7c4ca740ce7a7fef51fb52d302c1803b0af73073ca27562546b20ce49e0",
+  "originHash": "781e8aafccff124544830557dc91d317c96408d9fd21208ac9d9562078f9bae1",
   "pins": [
     {
       "identity": "keyboardshortcuts",
@@ -13,10 +13,9 @@
     {
       "identity": "onnxruntime-swift-package-manager",
       "kind": "remoteSourceControl",
-      "location": "https://github.com/microsoft/onnxruntime-swift-package-manager",
+      "location": "https://github.com/jib63/onnxruntime-swift-package-manager",
       "state": {
-        "revision": "b7fb7f7dea8a2469e6335d95a61b8f36d0dc83b2",
-        "version": "1.24.2"
+        "revision": "d2efe858b103207cac56eb4d01d9657677a2c87e"
       }
     },
     {

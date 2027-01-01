@@ -347,7 +347,9 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             stepHeader(
                 title: OffsendStrings.onboardingSampleTitle,
-                subtitle: OffsendStrings.onboardingSampleSubtitle(safePasteHotkey)
+                subtitle: safePasteHotkey.isEmpty
+                    ? OffsendStrings.onboardingSampleFromMenu
+                    : OffsendStrings.onboardingSampleSubtitle(safePasteHotkey)
             )
 
             Text(OffsendStrings.onboardingSampleDescription)
@@ -403,7 +405,7 @@ struct OnboardingView: View {
 
     private func hotkeyCard(key: String, label: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            KbdBadge(text: key)
+            KbdBadge(text: key.isEmpty ? OffsendStrings.onboardingHotkeysMenuBarKey : key)
 
             Text(label)
                 .font(.system(size: 11))

@@ -3,36 +3,41 @@ import KeyboardShortcuts
 
 public extension KeyboardShortcuts.Name {
     static let safePaste = Self("safePaste", default: .init(.v, modifiers: [.command, .shift]))
+    static let directMaskAndPaste = Self("directMaskAndPaste")
     static let restorePlaceholders = Self("restorePlaceholders", default: .init(.r, modifiers: [.command, .shift]))
 }
 
+@MainActor
 public final class HotkeyService {
-    private var safePasteHandler: (() -> Void)?
-    private var restoreHandler: (() -> Void)?
+    static let names: [KeyboardShortcuts.Name] = [.safePaste, .directMaskAndPaste, .restorePlaceholders]
 
     public init() {}
 
-    public func register(safePaste: @escaping () -> Void, restore: @escaping () -> Void) {
-        safePasteHandler = safePaste
-        restoreHandler = restore
-
-        KeyboardShortcuts.onKeyUp(for: .safePaste) { [weak self] in
-            let handler = self?.safePasteHandler
-            DispatchQueue.main.async {
-                handler?()
-            }
-        }
-
-        KeyboardShortcuts.onKeyUp(for: .restorePlaceholders) { [weak self] in
-            let handler = self?.restoreHandler
-            DispatchQueue.main.async {
-                handler?()
+    public func register(
+        safePaste: @escaping () -> Void,
+        directMaskAndPaste: @escaping () -> Void,
+        restore: @escaping () -> Void
+    ) {
+        let actions: [(KeyboardShortcuts.Name, () -> Void)] = [
+            (.safePaste, safePaste),
+            (.directMaskAndPaste, directMaskAndPaste),
+            (.restorePlaceholders, restore)
+        ]
+        for (name, action) in actions {
+            KeyboardShortcuts.onKeyUp(for: name) {
+                DispatchQueue.main.async { action() }
             }
         }
     }
 
+    static func conflicts(_ shortcut: KeyboardShortcuts.Shortcut, for name: KeyboardShortcuts.Name) -> Bool {
+        shortcut == .init(.v, modifiers: .command) ||
+            names.contains { $0 != name && $0.shortcut == shortcut }
+    }
+
     public func resetDefaults() {
-        KeyboardShortcuts.reset(.safePaste)
-        KeyboardShortcuts.reset(.restorePlaceholders)
+        // Unregister first, in case the user swapped two shortcuts.
+        for name in Self.names { name.shortcut = nil }
+        KeyboardShortcuts.reset(Self.names)
     }
 }

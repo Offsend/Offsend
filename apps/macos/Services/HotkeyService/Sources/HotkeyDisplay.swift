@@ -5,6 +5,7 @@ import SwiftUI
 
 public enum HotkeyKind {
     case safePaste
+    case directMaskAndPaste
     case restorePlaceholders
 }
 
@@ -21,7 +22,7 @@ public enum HotkeyDisplay {
 
     @MainActor
     public static func shortcut(for name: KeyboardShortcuts.Name) -> KeyboardShortcuts.Shortcut? {
-        KeyboardShortcuts.getShortcut(for: name) ?? defaultShortcut(for: name)
+        KeyboardShortcuts.getShortcut(for: name)
     }
 
     @MainActor
@@ -57,24 +58,14 @@ public enum HotkeyDisplay {
     }
 
     @MainActor
-    private static func name(for kind: HotkeyKind) -> KeyboardShortcuts.Name {
+    static func name(for kind: HotkeyKind) -> KeyboardShortcuts.Name {
         switch kind {
         case .safePaste:
             return .safePaste
+        case .directMaskAndPaste:
+            return .directMaskAndPaste
         case .restorePlaceholders:
             return .restorePlaceholders
-        }
-    }
-
-    @MainActor
-    private static func defaultShortcut(for name: KeyboardShortcuts.Name) -> KeyboardShortcuts.Shortcut? {
-        switch name {
-        case .safePaste:
-            return KeyboardShortcuts.Shortcut(.v, modifiers: [.command, .shift])
-        case .restorePlaceholders:
-            return KeyboardShortcuts.Shortcut(.r, modifiers: [.command, .shift])
-        default:
-            return nil
         }
     }
 

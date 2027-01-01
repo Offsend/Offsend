@@ -4,7 +4,7 @@ import OffsendRustBridge
 import RiskScoringCore
 
 extension AppCoordinator {
-    func assessClipboardText(_ text: String) async -> (DetectionResult, RiskAssessment) {
+    private func assessClipboardText(_ text: String) async -> ClipboardAssessmentSnapshot {
         beginAIModelSession()
         defer { endAIModelSession() }
 
@@ -14,17 +14,30 @@ extension AppCoordinator {
         let risk = riskEngine
         return await Task.detached(priority: .userInitiated) {
             let detection = await detector.scan(DetectionRequest(text: text, options: options))
-            return (detection, risk.assess(detection.entities))
+            return ClipboardAssessmentSnapshot(
+                text: text, options: options, detection: detection, assessment: risk.assess(detection.entities)
+            )
         }.value
     }
 
-    func runClipboardAssessment(for text: String, onComplete: @escaping @MainActor (DetectionResult, RiskAssessment) -> Void) {
+    func runClipboardAssessment(
+        for text: String,
+        onComplete: @escaping @MainActor (ClipboardAssessmentSnapshot, Bool) -> Void
+    ) {
         clipboardScanTask?.cancel()
         clipboardScanGeneration += 1
         let generation = clipboardScanGeneration
+        isClipboardScanInProgress = false
+        if let snapshot = clipboardAssessmentSnapshot, snapshot.matches(text, options: detectionOptions()),
+           !wantsAIDetection || snapshot.options.aiDetectionEnabled {
+            onComplete(snapshot, true)
+            return
+        }
+
+        let version = clipboardService.changeCount
+        isClipboardScanInProgress = true
         clipboardScanTask = Task { [weak self] in
             guard let self else { return }
-            isClipboardScanInProgress = true
             defer {
                 if clipboardScanGeneration == generation {
                     isClipboardScanInProgress = false
@@ -32,11 +45,18 @@ extension AppCoordinator {
             }
 
             let result = await assessClipboardText(text)
-            guard !Task.isCancelled else { return }
-            if let aiError = result.0.aiDetectionError {
-                lastStatusMessage = OffsendStrings.statusAiModelLoadFailed(aiError)
+            guard !Task.isCancelled, generation == clipboardScanGeneration else { return }
+            guard version == clipboardService.changeCount, result.options == detectionOptions() else {
+                lastStatusMessage = OffsendStrings.statusSafePasteCancelled
+                return
             }
-            onComplete(result.0, result.1)
+            guard result.detection.aiDetectionError == nil, !wantsAIDetection || result.options.aiDetectionEnabled else {
+                clipboardAssessmentStatus = .warning
+                lastStatusMessage = OffsendStrings.statusSafePasteScanFailed
+                return
+            }
+            clipboardAssessmentSnapshot = result
+            onComplete(result, false)
         }
     }
 }

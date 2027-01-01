@@ -6,6 +6,7 @@ import SwiftUI
 struct MenuBarContent: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @State private var safePasteShortcut: KeyboardShortcut?
+    @State private var directShortcut: KeyboardShortcut?
     @State private var restoreShortcut: KeyboardShortcut?
 
     var body: some View {
@@ -26,6 +27,14 @@ struct MenuBarContent: View {
                 coordinator.performSafePaste()
             }
             .optionalKeyboardShortcut(safePasteShortcut)
+
+            if let directShortcut {
+                Button(OffsendStrings.settingsHotkeyDirectMaskAndPaste) {
+                    coordinator.performSafePaste(mode: .direct)
+                }
+                .keyboardShortcut(directShortcut)
+                .disabled(!coordinator.settings.protectionEnabled)
+            }
 
             Button(OffsendStrings.menuRestorePlaceholders) {
                 coordinator.restorePlaceholders()
@@ -68,6 +77,7 @@ struct MenuBarContent: View {
 
     private func refreshShortcuts() {
         safePasteShortcut = HotkeyDisplay.swiftUIKeyboardShortcut(for: .safePaste)
+        directShortcut = HotkeyDisplay.swiftUIKeyboardShortcut(for: .directMaskAndPaste)
         restoreShortcut = HotkeyDisplay.swiftUIKeyboardShortcut(for: .restorePlaceholders)
     }
 

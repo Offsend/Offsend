@@ -15,6 +15,7 @@ final class MenuBarStatusItemController: NSObject {
 
     private let menu = NSMenu()
     private var safePaste: (() -> Void)?
+    private var directMaskAndPaste: (() -> Void)?
     private var showClipboardStatus: (() -> Void)?
     private var restore: (() -> Void)?
     private var refreshBeforeOpen: (() -> Void)?
@@ -37,6 +38,7 @@ final class MenuBarStatusItemController: NSObject {
 
     func configureActions(
         safePaste: @escaping () -> Void,
+        directMaskAndPaste: @escaping () -> Void,
         showClipboardStatus: @escaping () -> Void,
         restore: @escaping () -> Void,
         refreshBeforeOpen: @escaping () -> Void,
@@ -45,6 +47,7 @@ final class MenuBarStatusItemController: NSObject {
         checkForUpdates: @escaping (Any?) -> Void
     ) {
         self.safePaste = safePaste
+        self.directMaskAndPaste = directMaskAndPaste
         self.showClipboardStatus = showClipboardStatus
         self.restore = restore
         self.refreshBeforeOpen = refreshBeforeOpen
@@ -236,6 +239,17 @@ final class MenuBarStatusItemController: NSObject {
             modifiers: safePasteKey.modifiers
         )
 
+        if HotkeyDisplay.shortcut(for: HotkeyKind.directMaskAndPaste) != nil {
+            let directKey = menuKeyEquivalent(for: .directMaskAndPaste)
+            addActionItem(
+                OffsendStrings.settingsHotkeyDirectMaskAndPaste,
+                action: #selector(directMaskAndPasteItem),
+                keyEquivalent: directKey.key,
+                modifiers: directKey.modifiers,
+                isEnabled: settings.protectionEnabled
+            )
+        }
+
         let restoreKey = menuKeyEquivalent(for: .restorePlaceholders)
         addActionItem(
             OffsendStrings.menuRestorePlaceholders,
@@ -294,6 +308,10 @@ final class MenuBarStatusItemController: NSObject {
 
     @objc private func safePasteItem() {
         safePaste?()
+    }
+
+    @objc private func directMaskAndPasteItem() {
+        directMaskAndPaste?()
     }
 
     @objc private func showClipboardStatusItem() {

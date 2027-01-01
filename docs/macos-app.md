@@ -56,7 +56,20 @@ macOS may ask for Accessibility (to paste into the front app) and folder access 
   <img src="../apps/macos/assets/prepare_file.gif" alt="Prepare files: drop a file, review findings, mask for AI" width="100%">
 </p>
 
-**Safe Paste** — `⌘⇧V` scans and pastes a masked clipboard; `⌘⇧R` restores originals. Mappings are encrypted on disk; the key lives in Keychain.
+**Safe Paste** checks clipboard text before inserting it. Change shortcuts in **Settings → Hotkeys**.
+
+| Action | Default shortcut | Behavior |
+| --- | --- | --- |
+| Paste | `⌘V` | Uses the app’s normal Paste command. |
+| Safe Paste with Review | `⌘⇧V` | Opens a preview when a warning or masking is recommended. |
+| Direct Mask & Paste | Unassigned | Masks every detected value without a confirmation dialog. Assign a shortcut to enable it. |
+| Restore placeholders | `⌘⇧R` | Restores originals using local mappings. |
+
+In the preview, press `Return` for the primary action or `Esc` to cancel. Use `Tab` and `Shift-Tab` to move between controls and `Space` to activate a control. When **Paste Original** is available, `⌥Return` inserts the unmasked text. Automatic clipboard warnings leave keyboard focus in your app.
+
+Both workflows show a warning for critical secrets. The primary action then copies the reviewed text without pasting. Without Accessibility permission, Offsend can still copy masked text. If a scan finds nothing, **Settings → General** controls what happens next.
+
+Direct Mask & Paste stops if protection is off or the scan is incomplete. If masking fails, Offsend cancels the operation. Saved mappings are encrypted on disk with a key stored in Keychain.
 
 <p align="center">
   <img src="../apps/macos/assets/safe_paste.gif" alt="Safe Paste: scan clipboard, mask secrets, paste" width="100%">
